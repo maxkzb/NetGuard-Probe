@@ -1,0 +1,33 @@
+name: Linux validation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pcap: [fallback, libpcap]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl
+          if [ "${{ matrix.pcap }}" = libpcap ]; then sudo apt-get install -y libpcap-dev; fi
+          python -m pip install -r engine-python/requirements.txt
+      - name: Build and test
+        run: |
+          no_pcap=0
+          use_pcap=ON
+          if [ "${{ matrix.pcap }}" = fallback ]; then no_pcap=1; use_pcap=OFF; fi
+          make -C probe-cpp NO_PCAP="$no_pcap" CXXFLAGS='-std=c++17 -O3 -Wall -Wextra -Wpedantic -Werror -pthread'
+          make -C probe-cpp test
+          python tests/test_pipeline.py
+          bash tests/e2e.sh
+          cmake -S probe-cpp -B build -DNETGUARD_USE_PCAP="$use_pcap"
+          cmake --build build
+          ctest --test-dir build --output-on-failure

@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.db
+*.db-shm
+*.db-wal
+*.json
+*.jsonl
+build/
+netguard-probe
+netguard-probe.exe
+test-decoder
+test-decoder.exe
+*.o
+*.obj
+.zig-cache/
+zig-out/

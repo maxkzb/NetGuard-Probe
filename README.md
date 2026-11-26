@@ -131,11 +131,29 @@ Import intelligence first when starting with an empty data directory.
 
 ## Verification
 
+Version 1.1 adds three selectable investigation labs. Click **Demo lab** in the
+inbox to choose Municipal office (291 packets), Evidence under uncertainty
+(1,150 packets), or Flood and reconnaissance (338 packets). The advanced lab
+includes benign workstations, expired DNS/CNAME lifetimes, reset and incomplete
+handshakes, shared hosting, mixed sinkhole answers, and retrospective intelligence.
+See [training exercises and expected findings](docs/TRAINING-LABS.md).
+
+Export portable captures and their exact indicator snapshots for Wireshark or
+manual re-import:
+
+```bash
+python -m triage.demo --export training-labs
+```
+
+Old investigations and notes remain available after a rule upgrade. Reopen a
+lab to create its analysis with the current rules; an old analysis is preserved
+with its original rule version.
+
 The application tests require only Python:
 
 ```bash
-python tests/test_triage.py
-python tests/evaluate_triage.py
+python -m unittest discover -s tests -p "test_triage*.py"
+python tests/evaluate_triage.py --scenario all
 ```
 
 The suite covers malformed and truncated input, DNS compression, byte orders,
@@ -145,7 +163,7 @@ intelligence, original artifact hashes, packet downloads, persistence, duplicate
 imports, status conflicts, escaped bilingual reports, Host/Origin/token checks,
 and a real HTTP import-to-annotation-to-report round trip.
 
-The evaluation script measures five fresh demo imports and reports fixture
+The evaluation script measures five fresh imports per selected lab and reports fixture
 coverage and observed latency. These measurements do not establish real-world
 detection accuracy or production throughput. GitHub Actions includes a separate
 Triage matrix for Windows/Linux with Python 3.10/3.12, plus the original Linux

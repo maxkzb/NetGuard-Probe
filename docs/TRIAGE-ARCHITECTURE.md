@@ -121,10 +121,33 @@ is a separate Linux-only opt-in component.
 | GET | `/api/intelligence/{id}?q=...` | Snapshot metadata and up to 200 matching domains |
 | POST | `/api/intelligence/import?name=...` | Import raw indicator text/JSON |
 | POST | `/api/intelligence/refresh-cert` | Explicitly fetch public warning list |
-| POST | `/api/demo` | Idempotently open the simulated office lab |
+| GET | `/api/labs` | Synthetic lab catalog with packet counts and learning topics |
+| POST | `/api/demo?scenario=office` | Idempotently open office, edge-cases, or traffic-attacks |
 
-Run `python tests/test_triage.py` to exercise parser failure cases, interpretation,
+Run `python -m unittest discover -s tests -p "test_triage*.py"` to exercise parser failure cases, interpretation,
 database persistence, optimistic conflicts, escaping, security boundaries, and
-the real HTTP import-to-report lifecycle. `python tests/evaluate_triage.py`
+the real HTTP import-to-report lifecycle. `python tests/evaluate_triage.py --scenario all`
 measures repeatable fixture coverage and end-to-end import latency; it does not
 estimate real-world detection accuracy or production throughput.
+
+## Rule version 1.1
+
+TCP resets invalidate pending handshake state in both directions. A final RST/ACK
+cannot establish a connection, and a later ACK cannot revive that pending state.
+CNAME resolution rejects cycles and contradictory alias records, follows at most
+eight aliases, and uses the shortest lifetime in the chain. Flattened Zeek DNS
+answers conservatively use the shortest reported TTL; absent or incomplete TTL
+metadata cannot support a timed connection correlation. Mixed sinkhole and other
+addresses do not establish blocking without further evidence.
+
+Wire DNS names retain service underscores and root queries; other label octets
+are escaped so embedded dots cannot impersonate domain boundaries. JSON imports
+and mutation bodies reject non-finite numbers, excessive nesting, and missing
+required fields before persistence. Indicator dates cannot postdate snapshots.
+
+The inbox displays skipped-packet coverage and pages findings in groups of 100.
+Workspace and intelligence requests discard stale responses. Device summaries
+index cases by source once, retain capture-time availability, and include external
+actors with findings. Reports carry source coverage and attached/total evidence
+counts. These changes leave saved older analyses intact because the rule version
+is part of each analysis identity.

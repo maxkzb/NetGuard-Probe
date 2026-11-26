@@ -43,12 +43,20 @@ def report(case, run, language='en', format='html'):
         raise ValueError('Choose report language en/pl and format html/md/json')
     labels = LABELS[language]
     title, explanation = (case['title'], case['explanation']) if language == 'en' else POLISH[case['outcome']]
+    if language == 'pl' and case['outcome'] == 'dns_only' and case.get('mixed_sinkhole_answers'):
+        explanation = ('Odpowiedzi DNS zawierają zarówno skonfigurowany adres sinkhole, jak i inne adresy. '
+                       'Nie można potwierdzić blokowania na podstawie tych mieszanych odpowiedzi. '
+                       'W dostępnych danych nie powiązano dalszego połączenia.')
     recommendation = case['recommendation'] if language == 'en' else (
         'Sprawdź logi urządzenia i serwera proxy, ustal odpowiedzialny proces lub użytkownika oraz zakres zdarzenia. '
         'Zweryfikuj autoryzowane skanowania i zasięg przechwytywania przed podjęciem działań ograniczających.')
+    coverage = run.get('metadata',{}).get('skipped',0)
+    coverage_text = (f'{coverage} source packets were not decoded. Review capture coverage before drawing conclusions.' if language=='en'
+                     else f'Liczba niezdekodowanych pakietów: {coverage}. Oceń zakres przechwytywania przed sformułowaniem wniosków.')
     document = dict(application='NetGuard Triage', generated_at=utc_now(), language=language,
                     title=title, explanation=explanation, recommendation=recommendation,
                     source_sha256=run['sha256'], source_name=run['name'], case=case,
+                    source_coverage=dict(skipped=coverage,packet_count=run.get('metadata',{}).get('packet_count')),
                     limitation=labels['limitation'])
     if format == 'json':
         return json.dumps(document, ensure_ascii=False, indent=2)
@@ -61,6 +69,8 @@ def report(case, run, language='en', format='html'):
              (labels['intelligence'], case.get('intel_source', 'Behavioral rule' if language == 'en' else 'Reguła behawioralna')),
              ('Snapshot ID' if language == 'en' else 'Identyfikator zbioru', case.get('snapshot_id', '—')),
              ('Intelligence known at' if language == 'en' else 'Informacja dostępna od', case.get('intelligence_known_at', '—')),
+             ('Attached evidence' if language == 'en' else 'Załączone zdarzenia',
+              f'{len(case["evidence_ids"])} / {case.get("evidence_count",len(case["evidence_ids"]))}'),
              (labels['source'], run['sha256'])]
     if format == 'md':
         def md(value):
@@ -74,6 +84,8 @@ def report(case, run, language='en', format='html'):
         lines += [f'- {e["timestamp"] if e.get("timestamp_known", True) else "Unknown / Nieznany"} · {md(e["id"])} · {md(e["summary"])}' for e in case['evidence']]
         lines += ['', f'## {labels["notes"]}', ''] + [md(n['text']) for n in case['notes']]
         lines += ['', f'## {labels["recommendation"]}', '', recommendation, '', f'## {labels["limits"]}', '', labels['limitation']]
+        if coverage:
+            lines += ['', coverage_text]
         return '\n'.join(lines) + '\n'
     esc = lambda value: html.escape(str(value), quote=True)
     fact_html = ''.join(f'<dt>{esc(key)}</dt><dd>{esc(value)}</dd>' for key, value in facts)
@@ -94,4 +106,4 @@ blockquote,.notice{{background:#f0f5f7;padding:16px;border-left:3px solid #237c8
 <dl>{fact_html}</dl><h2>{esc(labels['finding'])}</h2><p>{esc(explanation)}</p>{retrospective}
 <h2>{esc(labels['evidence'])}</h2><table><thead><tr><th>{esc(labels['timeline'])}</th><th>{esc(labels['description'])}</th></tr></thead><tbody>{rows}</tbody></table>
 <h2>{esc(labels['notes'])}</h2>{notes or '<p>—</p>'}<h2>{esc(labels['recommendation'])}</h2><p>{esc(recommendation)}</p>
-<h2>{esc(labels['limits'])}</h2><p>{esc(labels['limitation'])}</p><footer>Independent portfolio project. No affiliation with or endorsement by NASK or CERT Polska.</footer></html>'''
+<h2>{esc(labels['limits'])}</h2><p>{esc(labels['limitation'])}</p>{f'<p>{esc(coverage_text)}</p>' if coverage else ''}<footer>Independent portfolio project. No affiliation with or endorsement by NASK or CERT Polska.</footer></html>'''

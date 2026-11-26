@@ -4,6 +4,9 @@ import json
 import re
 from datetime import datetime, timezone
 from urllib.request import Request, urlopen
+from urllib.error import URLError
+
+from .validation import json_document, object_fields
 
 CERT_URL = 'https://hole.cert.pl/domains/v2/domains.txt'
 MAX_FEED_BYTES = 20 * 1024 * 1024
@@ -34,7 +37,10 @@ def epoch(value):
 def normalize_domain(value):
     if not isinstance(value, str) or len(value) > 1000:
         raise ValueError('Invalid domain name')
-    name = value.strip().rstrip('.').encode('idna').decode('ascii').lower()
+    name = value.strip()
+    if name.endswith('.'):
+        name = name[:-1]
+    name = name.encode('idna').decode('ascii').lower()
     if len(name) > 253 or '.' not in name:
         raise ValueError('Expected a fully qualified domain name')
     for label in name.split('.'):
@@ -51,8 +57,9 @@ def build_snapshot(content, source='Imported intelligence', fetched_at=None, sin
     if not isinstance(content, str):
         raise ValueError('Intelligence content must be text')
     if content.lstrip().startswith(('{', '[')):
-        document = json.loads(content)
+        document = json_document(content)
         if isinstance(document, dict):
+            object_fields(document, ('domains',))
             entries = document['domains']
             source = document.get('source', source)
             fetched_at = document.get('fetched_at', fetched_at)
@@ -65,14 +72,28 @@ def build_snapshot(content, source='Imported intelligence', fetched_at=None, sin
     if not isinstance(entries, list) or not 1 <= len(entries) <= 300000:
         raise ValueError('Expected between 1 and 300000 domain indicators')
     domains = {}
+    fetched_at = timestamp(utc_now() if fetched_at is None else fetched_at)
     for entry in entries:
+        if isinstance(entry, dict):
+            object_fields(entry, ('domain',))
         name = normalize_domain(entry['domain'] if isinstance(entry, dict) else entry)
         added = entry.get('added_at') if isinstance(entry, dict) else None
-        domains[name] = {'domain': name, 'added_at': timestamp(added) if added else None}
+        record = {'domain': name, 'added_at': timestamp(added) if added is not None else None}
+        if record['added_at'] is not None and epoch(record['added_at']) > epoch(fetched_at):
+            raise ValueError('An indicator addition date cannot be later than its snapshot')
+        if name in domains and record != domains[name]:
+            raise ValueError('Conflicting addition dates for duplicate indicator: ' + name)
+        domains[name] = record
     import ipaddress
+    if sinkholes is not None and not isinstance(sinkholes, list):
+        raise ValueError('sinkhole_ips must be a JSON array')
+    if any(not isinstance(ip, str) for ip in (sinkholes or [])):
+        raise ValueError('Sinkhole addresses must be strings')
     addresses = [str(ipaddress.ip_address(ip)) for ip in (sinkholes or [])]
-    source = str(source).strip()[:160] or 'Imported intelligence'
-    snapshot = dict(source=source, fetched_at=timestamp(fetched_at or utc_now()),
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError('Intelligence source must be a nonempty string')
+    source = source.strip()[:160]
+    snapshot = dict(source=source, fetched_at=fetched_at,
                     domains=list(sorted(domains.values(), key=lambda d: d['domain'])),
                     sinkhole_ips=addresses)
     canonical = json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode()
@@ -96,8 +117,11 @@ def match_domain(domain, indicators):
 
 def fetch_cert_snapshot():
     request = Request(CERT_URL, headers={'User-Agent': 'NetGuard-Triage/1.0 (local analyst tool)'})
-    with urlopen(request, timeout=10) as response:
-        if response.geturl() != CERT_URL:
-            raise ValueError('Unexpected intelligence feed redirect')
-        content = response.read(MAX_FEED_BYTES + 1)
+    try:
+        with urlopen(request, timeout=10) as response:
+            if response.geturl() != CERT_URL:
+                raise ValueError('Unexpected intelligence feed redirect')
+            content = response.read(MAX_FEED_BYTES + 1)
+    except TimeoutError as error:
+        raise URLError('Public intelligence feed timed out') from error
     return build_snapshot(content, source='CERT Polska public warning list')

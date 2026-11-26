@@ -64,7 +64,7 @@ class InvestigationStore:
             raise KeyError('Intelligence snapshot not found')
         return json.loads(row['document'])
 
-    def import_run(self, content, kind, name, snapshot_id, demo=False):
+    def import_run(self, content, kind, name, snapshot_id, demo=False, lab_context=None):
         digest = hashlib.sha256(content).hexdigest()
         identifier = hashlib.sha256(f'{digest}:{kind}:{snapshot_id}:{RULE_VERSION}'.encode()).hexdigest()[:24]
         with self.lock:
@@ -80,7 +80,9 @@ class InvestigationStore:
             summary = summarize(events, findings)
             metadata['analysis_ms'] = round((time.perf_counter() - started) * 1000, 2)
             metadata['source_size'] = len(content)
-            metadata['rules'] = 'triage-rules/1.0'
+            metadata['rules'] = RULE_VERSION
+            if lab_context is not None:
+                metadata['lab'] = lab_context
             target = self.artifacts / digest
             if not target.exists():
                 # The input is already validated; content-addressed artifacts are never overwritten.

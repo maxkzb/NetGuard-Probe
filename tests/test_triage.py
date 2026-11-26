@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -336,6 +337,42 @@ class HTTPTests(unittest.TestCase):
     def test_invalid_report_parameters(self):
         case=self.store.workspace(self.dataset_id)['cases'][0]
         self.assertEqual(self.request('GET',f'/api/cases/{case["id"]}/report?lang=xx')[0],400)
+
+    def test_malformed_imports_return_bad_request(self):
+        headers = {'X-NetGuard-Token':self.token}
+        sid = self.store.workspace(self.dataset_id)['snapshot_id']
+        requests = [('/api/intelligence/import', b'{"source":"missing domains"}'),
+                    (f'/api/import?format=zeek&snapshot_id={sid}', b'{"ts": 1}'),
+                    (f'/api/import?format=netguard&snapshot_id={sid}', b'{}')]
+        for route, payload in requests:
+            with self.subTest(route=route):
+                self.assertEqual(self.request('POST',route,payload,headers)[0],400)
+
+    def test_notes_require_an_object_and_finite_json(self):
+        case = self.store.workspace(self.dataset_id)['cases'][0]
+        route = f'/api/cases/{case["id"]}/notes'
+        for payload in [b'[]', b'{}', b'{"text":"test", "unexpected": NaN}']:
+            with self.subTest(payload=payload):
+                self.assertEqual(self.request('POST',route,payload,{'X-NetGuard-Token':self.token})[0],400)
+
+    def test_remote_feed_timeout_returns_a_useful_error(self):
+        with patch('triage.intelligence.urlopen', side_effect=TimeoutError('test timeout')):
+            status, body, _ = self.request('POST','/api/intelligence/refresh-cert',
+                                         headers={'X-NetGuard-Token':self.token})
+        self.assertEqual(status,502)
+        self.assertIn(b'import a saved domain list',body)
+
+    def test_training_lab_catalog_and_selection(self):
+        status, body, _ = self.request('GET','/api/labs')
+        self.assertEqual(status,200)
+        catalog = json.loads(body)
+        self.assertEqual(len(catalog),3)
+        headers = {'X-NetGuard-Token':self.token}
+        status, body, _ = self.request('POST','/api/demo?scenario=edge-cases',headers=headers)
+        self.assertEqual(status,200,body)
+        run = self.store.workspace(json.loads(body)['id'])
+        self.assertEqual(len(run['cases']),9)
+        self.assertEqual(self.request('POST','/api/demo?scenario=unknown',headers=headers)[0],400)
 
 
 if __name__ == '__main__':

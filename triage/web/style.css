@@ -1927,3 +1927,61 @@ tbody tr:hover {
 .case-meta > span {
   font-size: 0.875rem;
 }
+.lab-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.lab-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px;
+  background: #f9fbfc;
+}
+.lab-card h3 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.lab-card .section-top {
+  margin-bottom: 10px;
+  align-items: center;
+  flex-direction: row;
+}
+.lab-card p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.75;
+  margin-bottom: 13px;
+}
+.lab-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 17px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.lab-footer > span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.modal:has(.lab-catalog) {
+  width: 690px;
+}
+.lab-card .tag {
+  white-space: nowrap;
+}
+@media (max-width: 500px) {
+  .lab-card .section-top {
+    align-items: start;
+    flex-direction: column;
+  }
+  .lab-footer {
+    align-items: start;
+    flex-direction: column;
+  }
+  .lab-footer .button {
+    width: 100%;
+  }
+}

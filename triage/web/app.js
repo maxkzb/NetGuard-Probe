@@ -91,8 +91,11 @@ const state = {
   language: "en",
   drawer: null,
   drawerTab: "decoded",
+  casePage: 0,
 };
 let renderEpoch = 0,
+  snapshotRequest = 0,
+  workspaceRequest = 0,
   searchTimer,
   toastTimer,
   previousFocus;
@@ -198,13 +201,18 @@ async function loadRuns(preferred) {
 }
 
 async function loadWorkspace(id) {
-  state.workspace = await api("/api/runs/" + encodeURIComponent(id));
+  const request = ++workspaceRequest;
+  const workspace = await api("/api/runs/" + encodeURIComponent(id));
+  if (request !== workspaceRequest) return false;
+  state.workspace = workspace;
+  state.casePage = 0;
   localStorage.setItem("netguard-run", id);
   $("#run-select").value = id;
   $("#dataset-footnote").textContent = state.workspace.demo
-    ? "Simulated data · 20 Oct 2026"
+    ? `Simulated data · ${date(state.workspace.summary.first_seen)}`
     : `Source SHA-256 · ${state.workspace.sha256.slice(0, 10)}`;
   navigation();
+  return true;
 }
 
 async function route() {
@@ -291,13 +299,22 @@ function caseRows(cases) {
     )
     .join("");
 }
-function caseTable(cases, full = true) {
+function caseTable(cases, full = true, paginate = false) {
   if (!cases.length)
     return empty(
       "No matching findings",
       "Adjust your filters, or inspect the evidence explorer for the complete dataset.",
     );
-  return `<div class="table-wrap"><table aria-label="Investigation findings"><thead><tr><th>Finding</th><th>Source device</th><th>Priority</th><th>Observed outcome</th><th>Status</th><th>First seen · UTC</th></tr></thead><tbody>${caseRows(cases)}</tbody></table></div>${full ? `<div class="table-foot"><span>${cases.length} findings · ${state.workspace.summary.event_count} evidence events</span><span>${icon("info")}Findings require analyst review</span></div>` : ""}`;
+  const page = paginate
+    ? Math.min(state.casePage, Math.floor((cases.length - 1) / 100))
+    : 0;
+  if (paginate) state.casePage = page;
+  const shown = paginate ? cases.slice(page * 100, page * 100 + 100) : cases;
+  const pagination =
+    paginate && cases.length > 100
+      ? `<div class="pagination"><span>Showing ${page * 100 + 1}–${page * 100 + shown.length} of ${fmt(cases.length)} findings</span><div class="actions"><button class="button small" data-action="case-previous" ${page === 0 ? "disabled" : ""}>Previous findings</button><button class="button small" data-action="case-next" ${(page + 1) * 100 >= cases.length ? "disabled" : ""}>Next findings</button></div></div>`
+      : "";
+  return `<div class="table-wrap"><table aria-label="Investigation findings"><thead><tr><th>Finding</th><th>Source device</th><th>Priority</th><th>Observed outcome</th><th>Status</th><th>First seen · UTC</th></tr></thead><tbody>${caseRows(shown)}</tbody></table></div>${pagination}${full ? `<div class="table-foot"><span>${cases.length} findings · ${state.workspace.summary.event_count} evidence events</span><span>${icon("info")}Findings require analyst review</span></div>` : ""}`;
 }
 function filteredCases() {
   return state.workspace.cases.filter(
@@ -314,7 +331,22 @@ function filteredCases() {
   );
 }
 function refreshCaseTable() {
-  $("#case-table").innerHTML = caseTable(filteredCases());
+  $("#case-table").innerHTML = caseTable(filteredCases(), true, true);
+}
+
+function qualityNotice() {
+  const metadata = state.workspace.metadata;
+  const warnings = Object.entries(metadata.warnings || {});
+  if (!warnings.length) return "";
+  const skipped = metadata.skipped
+    ? `${fmt(metadata.skipped)} of ${fmt(metadata.packet_count)} packets were not decoded. `
+    : "";
+  return `<div class="callout warning" style="margin-bottom:20px" role="note"><strong>Visibility limitations:</strong> ${esc(skipped)}${warnings
+    .slice(0, 5)
+    .map(([text, count]) => `${esc(text)} (${fmt(count)})`)
+    .join(
+      " · ",
+    )}. Interpret missing follow-on activity with this coverage in mind.</div>`;
 }
 function renderInbox() {
   const w = state.workspace,
@@ -329,8 +361,9 @@ function renderInbox() {
       "Review network findings and follow the evidence.",
       `${runTag()}<button class="button" data-action="demo">${icon("activity")}Demo lab</button>`,
     ) +
+    qualityNotice() +
     `<div class="stats">${statistic("Findings to review", fmt(active.length), `<em class="warm">${high} high priority</em><span>· analyst review required</span>`, "alert", "open-cases", "orange")}${statistic("Devices observed", fmt(s.devices.length), "Hosts visible in this dataset", "devices", "devices")}${statistic("Evidence events", fmt(s.event_count), `${bytes(s.total_bytes)} observed · ${fmt(s.dns_events)} DNS events`, "packet", "evidence")}${statistic("Sinkhole responses", fmt(w.cases.filter((c) => c.outcome === "blocked").length), "Matched to configured sinkhole addresses", "shield", "blocked-cases", "teal")}</div>` +
-    `<div class="overview-row">${trafficChart()}<section class="panel scope-card"><div class="scope-icon">${icon("inspect")}</div><h2>Context before conclusions</h2><p>A DNS lookup, a blocked attempt, and an established connection tell different stories.</p><div class="scope-meta">${w.demo ? "3 simulated domain indicators" : "Immutable intelligence snapshot"}</div><button class="button text" data-action="nav" data-view="intelligence">Inspect intelligence ${icon("intelligence")}</button></section></div>` +
+    `<div class="overview-row">${trafficChart()}<section class="panel scope-card"><div class="scope-icon">${icon("inspect")}</div><h2>Context before conclusions</h2><p>A DNS lookup, a blocked attempt, and an established connection tell different stories.</p><div class="scope-meta">${w.demo ? `${fmt(state.snapshots.find((s) => s.id === w.snapshot_id)?.domain_count || 0)} simulated domain indicators` : "Immutable intelligence snapshot"}</div><button class="button text" data-action="nav" data-view="intelligence">Inspect intelligence ${icon("intelligence")}</button></section></div>` +
     `<div class="section-top"><div><h2>Investigation queue <span class="count-badge">${w.cases.length}</span></h2><p>Prioritized by evidence and observed behavior.</p></div><div class="toolbar"><label class="filter-search">${icon("search")}<input id="case-search" type="search" value="${esc(state.query)}" placeholder="Filter findings" aria-label="Filter findings"></label><select id="severity-filter" aria-label="Filter priority">${[
       ["all", "All priorities"],
       ["high", "High"],
@@ -343,17 +376,20 @@ function renderInbox() {
       )
       .join(
         "",
-      )}</select><select id="status-filter" aria-label="Filter case status">${["all", "active", "open", "investigating", "resolved", "dismissed"].map((v) => `<option value="${v}" ${state.status === v ? "selected" : ""}>${v === "all" ? "All statuses" : v === "active" ? "Needs review" : labels[v]}</option>`).join("")}</select></div></div><section class="panel" id="case-table">${caseTable(filteredCases())}</section>`;
+      )}</select><select id="status-filter" aria-label="Filter case status">${["all", "active", "open", "investigating", "resolved", "dismissed"].map((v) => `<option value="${v}" ${state.status === v ? "selected" : ""}>${v === "all" ? "All statuses" : v === "active" ? "Needs review" : labels[v]}</option>`).join("")}</select></div></div><section class="panel" id="case-table">${caseTable(filteredCases(), true, true)}</section>`;
   $("#case-search").addEventListener("input", (e) => {
     state.query = e.target.value;
+    state.casePage = 0;
     refreshCaseTable();
   });
   $("#severity-filter").addEventListener("change", (e) => {
     state.severity = e.target.value;
+    state.casePage = 0;
     refreshCaseTable();
   });
   $("#status-filter").addEventListener("change", (e) => {
     state.status = e.target.value;
+    state.casePage = 0;
     refreshCaseTable();
   });
 }
@@ -451,7 +487,7 @@ function renderDevices() {
       "Devices",
       "Explore hosts visible in the imported network evidence.",
     ) +
-    `<div class="section-top"><div><h2>Observed devices <span class="count-badge">${devices.length}</span></h2><p>Private-address hosts are shown when present; names in the demo are illustrative.</p></div></div><div class="device-grid">${devices.map((d) => `<button class="device-card" data-device="${esc(d.ip)}"><div class="device-card-head"><div class="device-avatar">${icon("devices")}</div><div><h2>${esc(nameFor(d.ip))}</h2><span class="mono">${esc(d.ip)}</span></div></div><div>${d.case_ids.length ? pill("medium", `${d.case_ids.length} finding${d.case_ids.length === 1 ? "" : "s"} to investigate`) : pill("blocked", "No findings in this dataset")}</div><div class="device-card-metrics"><span><b>${fmt(d.events)}</b> events</span><span><b>${d.domains.length}</b> domains</span><span><b>${bytes(d.bytes)}</b></span></div></button>`).join("")}</div>`;
+    `<div class="section-top"><div><h2>Observed devices <span class="count-badge">${devices.length}</span></h2><p>Private-address hosts are shown when present; names in the demo are illustrative.</p></div></div><div class="device-grid">${devices.map((d) => `<button class="device-card" data-device="${esc(d.ip)}"><div class="device-card-head"><div class="device-avatar">${icon("devices")}</div><div><h2>${esc(nameFor(d.ip))}</h2><span class="mono">${esc(d.ip)}</span></div></div><div>${d.case_ids.length ? pill("medium", `${d.case_ids.length} related finding${d.case_ids.length === 1 ? "" : "s"}`) : pill("blocked", "No findings in this dataset")}</div><div class="device-card-metrics"><span><b>${fmt(d.events)}</b> events</span><span><b>${d.domains.length}</b> domains</span><span><b>${bytes(d.bytes)}</b></span></div></button>`).join("")}</div>`;
 }
 function renderDevice(ip) {
   const device = state.workspace.summary.devices.find((d) => d.ip === ip);
@@ -468,7 +504,7 @@ function renderDevice(ip) {
     `<button class="back-link" data-action="nav" data-view="devices">${icon("back")}Devices</button>` +
     header(
       nameFor(ip),
-      `${ip} · Observed ${fullDate(device.first_seen)}`,
+      `${ip} · ${device.timestamp_known === false ? "Capture time unavailable" : "Observed " + fullDate(device.first_seen)}`,
       `<button class="button primary" data-action="search-ip" data-ip="${esc(ip)}">${icon("evidence")}Explore device evidence</button>`,
     ) +
     `<div class="stats">${statistic("Evidence events", fmt(device.events), "In this dataset", "packet", "evidence")}${statistic("Related findings", fmt(cases.length), "Each finding links to its evidence", "alert", "inbox", "orange")}${statistic("Domains observed", fmt(device.domains.length), "Visible DNS names", "intelligence", "intelligence")}${statistic("Network peers", fmt(device.peers.length), "Distinct observed addresses", "network", "evidence")}</div><div class="section-top"><h2>Related investigations</h2></div><section class="panel">${caseTable(cases)}</section><div class="overview-row" style="margin-top:23px"><section class="panel"><div class="panel-head"><h2>Observed domains</h2></div><div class="panel-content"><div class="chip-list">${device.domains.map((d) => `<button class="chip" data-action="search-ip" data-ip="${esc(d)}">${esc(d)}</button>`).join("") || '<span class="muted">No visible DNS names.</span>'}</div></div></section><section class="panel"><div class="panel-head"><h2>Address inventory</h2></div><div class="panel-content"><div class="chip-list">${device.peers.map((p) => `<span class="chip mono">${esc(p)}</span>`).join("")}</div></div></section></div>`;
@@ -559,10 +595,11 @@ async function renderIntelligence() {
   if (selected) await loadSnapshot(selected);
 }
 async function loadSnapshot(id, query = "") {
+  const request = ++snapshotRequest;
   const snapshot = await api(
     `/api/intelligence/${id}?q=${encodeURIComponent(query)}`,
   );
-  if (state.view !== "intelligence") return;
+  if (state.view !== "intelligence" || request !== snapshotRequest) return;
   $("#snapshot-content").innerHTML =
     `<div class="panel-content"><div class="source-heading">${icon("intelligence")}<div><h2>${fmt(snapshot.matching_domains)} ${query ? "matching" : "domain"} indicators</h2><p>Fetched ${fullDate(snapshot.fetched_at)}</p></div></div><dl class="definition-list small"><dt>SHA-256</dt><dd class="mono break">${esc(snapshot.sha256)}</dd><dt>Sinkholes</dt><dd>${snapshot.sinkhole_ips.map(esc).join(", ") || "None configured; no sinkhole verdict inferred"}</dd></dl><div class="field" style="margin-bottom:0"><label for="domain-search">Filter indicators</label><input id="domain-search" type="search" value="${esc(query)}" placeholder="Search domain names"></div></div><div>${snapshot.domains.map((d) => `<div class="domain-row">${icon("intelligence")}${esc(d.domain)}</div>`).join("") || '<div class="empty">No matching indicators.</div>'}</div><div class="table-foot"><span>${snapshot.domains.length} shown${snapshot.matching_domains > 200 ? " · refine the search to inspect more" : ""}</span><span>Label-boundary matching</span></div>`;
   const input = $("#domain-search");
@@ -573,7 +610,7 @@ async function loadSnapshot(id, query = "") {
       try {
         await loadSnapshot(id, q);
         const next = $("#domain-search");
-        if (next) {
+        if (next && next.value === q) {
           next.focus();
           next.setSelectionRange(q.length, q.length);
         }
@@ -606,6 +643,13 @@ function openModal(content) {
 function closeModal() {
   $("#modal-root").innerHTML = "";
   previousFocus?.focus();
+}
+
+async function labModal() {
+  const labs = await api("/api/labs");
+  openModal(
+    `<div class="modal-head"><h2 id="modal-title">Investigation labs</h2><button class="icon-button" data-action="close-modal" aria-label="Close dialog">${icon("close")}</button></div><div class="modal-body"><p>Explore reproducible traffic at different levels. Every capture is simulated, and your existing notes and investigations are preserved.</p><div class="lab-catalog">${labs.map((lab) => `<article class="lab-card"><div class="section-top"><h3>${esc(lab.title)}</h3><span class="tag muted">${esc(lab.level)}</span></div><p>${esc(lab.description)}</p><div class="chip-list">${lab.topics.map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div><div class="lab-footer"><span>${fmt(lab.packets)} packets · ${lab.expected_findings} expected findings</span><button class="button primary" data-action="open-lab" data-lab="${esc(lab.id)}">Open lab</button></div></article>`).join("")}</div><div class="callout" style="margin-top:18px">Expected findings are observations to investigate, not confirmed infections. Start with Municipal office, then try Evidence under uncertainty.</div></div>`,
+  );
 }
 function importModal(intelligence = false) {
   openModal(
@@ -815,9 +859,17 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (value === "demo") {
+      await labModal();
+      return;
+    }
+    if (value === "open-lab") {
       action.disabled = true;
       try {
-        const run = await api("/api/demo", { method: "POST" });
+        const run = await api(
+          "/api/demo?scenario=" + encodeURIComponent(action.dataset.lab),
+          { method: "POST" },
+        );
+        closeModal();
         await loadRuns(run.id);
         state.query = "";
         state.status = "all";
@@ -832,6 +884,7 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (value === "open-cases") {
+      state.casePage = 0;
       state.status = "active";
       state.query = "";
       state.severity = "all";
@@ -839,6 +892,7 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (value === "blocked-cases") {
+      state.casePage = 0;
       state.query = "blocked";
       state.status = "all";
       state.severity = "all";
@@ -847,6 +901,7 @@ document.addEventListener("click", async (e) => {
     }
     if (value === "search-ip") {
       state.eventQuery = action.dataset.ip;
+      state.kind = "";
       state.offset = 0;
       navigate("evidence");
       return;
@@ -857,6 +912,14 @@ document.addEventListener("click", async (e) => {
         state.offset + (value === "next" ? 100 : -100),
       );
       await loadEvidence();
+      return;
+    }
+    if (value === "case-previous" || value === "case-next") {
+      state.casePage = Math.max(
+        0,
+        state.casePage + (value === "case-next" ? 1 : -1),
+      );
+      refreshCaseTable();
       return;
     }
     if (value === "refresh-cert") {
@@ -916,10 +979,11 @@ document.addEventListener("keydown", (e) => {
 });
 $("#run-select").addEventListener("change", async (e) => {
   try {
-    await loadWorkspace(e.target.value);
+    if (!(await loadWorkspace(e.target.value))) return;
     state.offset = 0;
     state.query = "";
     state.eventQuery = "";
+    state.kind = "";
     state.status = "all";
     state.severity = "all";
     navigate("inbox");

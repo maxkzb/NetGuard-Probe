@@ -12,11 +12,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.error import URLError
 
 from . import __version__
-from .demo import DEVICE_NAMES, seed_demo
+from .demo import DEVICE_NAMES, LAB_CATALOG, seed_demo
 from .ingest import MAX_BYTES
 from .intelligence import build_snapshot, fetch_cert_snapshot
 from .reports import report
 from .store import ConflictError, InvestigationStore
+from .validation import json_document, object_fields
 
 STATIC = Path(__file__).parent / 'web'
 
@@ -120,6 +121,8 @@ def create_server(store, port=8765):
                         self.send(200, dict(status='ok', version=__version__, enforcement=False))
                     elif path == '/api/runs':
                         self.send(200, store.runs())
+                    elif path == '/api/labs':
+                        self.send(200, LAB_CATALOG)
                     elif path == '/api/intelligence':
                         self.send(200, store.snapshots())
                     elif len(parts) == 3 and parts[:2] == ['api', 'intelligence']:
@@ -131,7 +134,8 @@ def create_server(store, port=8765):
                         self.send(200, snapshot)
                     elif len(parts) == 3 and parts[:2] == ['api', 'runs']:
                         workspace = store.workspace(parts[2])
-                        workspace['device_names'] = DEVICE_NAMES if workspace['demo'] else {}
+                        workspace['device_names'] = workspace['metadata'].get('lab', {}).get('device_names',
+                            DEVICE_NAMES if workspace['demo'] else {})
                         self.send(200, workspace)
                     elif len(parts) == 4 and parts[:2] == ['api', 'runs'] and parts[3] == 'source':
                         content, run = store.artifact(parts[2])
@@ -162,7 +166,7 @@ def create_server(store, port=8765):
                     else:
                         self.send(404, dict(error='Route not found'))
                 elif self.command == 'POST' and path == '/api/demo':
-                    self.send(200, seed_demo(store))
+                    self.send(200, seed_demo(store, value('scenario', 'office')))
                 elif self.command == 'POST' and path == '/api/import':
                     kind = value('format')
                     if kind not in ('pcap', 'zeek', 'netguard'):
@@ -177,10 +181,11 @@ def create_server(store, port=8765):
                     store.save_snapshot(snapshot)
                     self.send(201, dict(id=snapshot['id'], domain_count=len(snapshot['domains'])))
                 elif len(parts) == 3 and parts[:2] == ['api', 'cases'] and self.command == 'PATCH':
-                    document = json.loads(self.body())
+                    document = object_fields(json_document(self.body()), ('status', 'version'))
                     self.send(200, store.update_status(parts[2], document['status'], document['version']))
                 elif len(parts) == 4 and parts[:2] == ['api', 'cases'] and parts[3] == 'notes' and self.command == 'POST':
-                    self.send(201, store.add_note(parts[2], json.loads(self.body())['text']))
+                    document = object_fields(json_document(self.body()), ('text',))
+                    self.send(201, store.add_note(parts[2], document['text']))
                 else:
                     self.send(404, dict(error='Route not found'))
             except ConflictError as error:

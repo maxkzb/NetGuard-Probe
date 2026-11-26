@@ -1,19 +1,19 @@
 """Bounded classic-PCAP, Zeek JSON, and NetGuard JSONL ingestion."""
 import ipaddress
-import json
 import math
 import socket
 import struct
 from collections import Counter
 
-from .intelligence import normalize_domain, timestamp
+from .intelligence import timestamp
+from .validation import json_document, object_fields
 
 MAX_EVENTS = 50000
 MAX_BYTES = 20 * 1024 * 1024
 
 
 def dns_name(data, offset):
-    labels, visited, end = [], set(), None
+    labels, visited, end, wire_length = [], set(), None, 0
     for _ in range(128):
         if offset >= len(data) or offset in visited:
             raise ValueError('Truncated or cyclic DNS name')
@@ -22,17 +22,28 @@ def dns_name(data, offset):
         if length & 0xc0 == 0xc0:
             if offset + 1 >= len(data):
                 raise ValueError('Truncated DNS compression pointer')
+            target = ((length & 0x3f) << 8) | data[offset + 1]
+            if target >= offset:
+                raise ValueError('DNS compression pointer must reference an earlier name')
             if end is None:
                 end = offset + 2
-            offset = ((length & 0x3f) << 8) | data[offset + 1]
+            offset = target
             continue
         if length & 0xc0 or length > 63 or offset + 1 + length > len(data):
             raise ValueError('Invalid DNS label')
         offset += 1
         if length == 0:
-            name = '.'.join(labels)
-            return normalize_domain(name), end if end is not None else offset
-        labels.append(data[offset:offset + length].decode('ascii'))
+            if wire_length > 254:
+                raise ValueError('DNS name exceeds wire-length limit')
+            name = '.'.join(labels).lower() or '.'
+            return name, end if end is not None else offset
+        # DNS labels may contain service underscores or arbitrary octets. Escape
+        # non-hostname characters so a literal dot cannot create extra labels.
+        label = ''.join(chr(byte) if (65 <= byte <= 90 or 97 <= byte <= 122 or
+                                     48 <= byte <= 57 or byte in (45, 95))
+                        else f'\\{byte:03d}' for byte in data[offset:offset + length])
+        labels.append(label)
+        wire_length += length + 1
         offset += length
     raise ValueError('DNS name exceeds traversal limit')
 
@@ -43,15 +54,15 @@ def decode_dns(data):
     transaction, flags, questions, answers, _, _ = struct.unpack_from('!6H', data)
     if not 1 <= questions <= 16 or answers > 128:
         raise ValueError('Unsupported DNS question or answer count')
-    offset, domain, qtype = 12, '', 0
+    offset, domain, qtype, qclass = 12, '', 0, 0
     for index in range(questions):
         name, offset = dns_name(data, offset)
         if offset + 4 > len(data):
             raise ValueError('Truncated DNS question')
-        kind, _ = struct.unpack_from('!HH', data, offset)
+        kind, cls = struct.unpack_from('!HH', data, offset)
         offset += 4
         if index == 0:
-            domain, qtype = name, kind
+            domain, qtype, qclass = name, kind, cls
     records = []
     for _ in range(answers):
         owner, offset = dns_name(data, offset)
@@ -67,12 +78,13 @@ def decode_dns(data):
             records.append(dict(name=owner, type=kind, value=value, ttl=ttl))
         elif cls == 1 and kind == 5:
             value, consumed = dns_name(data, offset)
-            if consumed > end:
-                raise ValueError('CNAME exceeds record boundary')
+            if consumed != end:
+                raise ValueError('CNAME does not match its record boundary')
             records.append(dict(name=owner, type=kind, value=value, ttl=ttl))
         offset = end
     return dict(transaction=transaction, response=bool(flags & 0x8000), rcode=flags & 15,
-                truncated=bool(flags & 0x200), domain=domain, qtype=qtype, answers=records)
+                truncated=bool(flags & 0x200), opcode=(flags >> 11) & 15,
+                domain=domain, qtype=qtype, qclass=qclass, answers=records)
 
 
 def decode_frame(frame, ts, number, record_offset):
@@ -189,53 +201,72 @@ def parse_logs(content, kind):
     text = content.decode('utf-8-sig')
     events, warnings = [], Counter()
     if kind == 'zeek':
-        documents = [json.loads(line) for line in text.splitlines() if line.strip()]
+        documents = [json_document(line) for line in text.splitlines() if line.strip()]
         if len(documents) > MAX_EVENTS:
             raise ValueError('Import exceeds 50000 events')
         for line, item in enumerate(documents, 1):
-            if not isinstance(item, dict):
-                raise ValueError('Zeek JSON lines must contain objects')
+            object_fields(item, ('ts', 'id.orig_h', 'id.resp_h'))
             src, dst = str(ipaddress.ip_address(item['id.orig_h'])), str(ipaddress.ip_address(item['id.resp_h']))
             event = dict(id=f'z{line:06d}', timestamp=timestamp(item['ts']), kind='connection',
                          src_ip=src, dst_ip=dst, src_port=_integer(item.get('id.orig_p', 0), 'port', 65535),
                          dst_port=_integer(item.get('id.resp_p', 0), 'port', 65535),
                          protocol=str(item.get('proto', 'tcp')).upper(), domain='',
-                         bytes=int(_number(item.get('orig_ip_bytes', item.get('orig_bytes', 0)), 'bytes') +
-                                   _number(item.get('resp_ip_bytes', item.get('resp_bytes', 0)), 'bytes')),
-                         packets=int(_number(item.get('orig_pkts', 0), 'packets') + _number(item.get('resp_pkts', 0), 'packets')),
+                         bytes=_integer(item.get('orig_ip_bytes', item.get('orig_bytes', 0)), 'bytes') +
+                               _integer(item.get('resp_ip_bytes', item.get('resp_bytes', 0)), 'bytes'),
+                         packets=_integer(item.get('orig_pkts', 0), 'packets') + _integer(item.get('resp_pkts', 0), 'packets'),
                          uid=str(item.get('uid', ''))[:100], conn_state=str(item.get('conn_state', ''))[:10],
                          duration=_number(item.get('duration', 0), 'duration', 8640000), original=item)
             if 'query' in item:
-                domain = normalize_domain(item['query'])
+                raw_name = item['query']
+                if not isinstance(raw_name, str) or not raw_name or len(raw_name) > 1000:
+                    raise ValueError('Invalid Zeek DNS query name')
+                domain = raw_name[:-1].lower() if raw_name.endswith('.') and raw_name != '.' else raw_name.lower()
                 answers = item.get('answers', [])
                 ttls = item.get('TTLs', [])
                 if not isinstance(answers, list) or len(answers) > 128 or not isinstance(ttls, list):
                     raise ValueError('Invalid Zeek DNS answers')
                 records = []
+                qtype = _integer(item.get('qtype', 1), 'qtype', 65535)
+                qclass = _integer(item.get('qclass', 1), 'qclass', 65535)
+                # Zeek flattens DNS answers. Conservatively apply the shortest
+                # reported lifetime so a CNAME cannot extend an address TTL.
+                lifetimes = [_integer(ttl, 'TTL', 2**32 - 1) for ttl in ttls]
+                lifetime_bound = min(lifetimes) if lifetimes and len(ttls) == len(answers) else 0
                 for index, answer in enumerate(answers):
+                    if not isinstance(answer, str):
+                        raise ValueError('Zeek DNS answers must be strings')
+                    if qtype not in (1, 5, 28):
+                        continue
                     try:
                         ip = ipaddress.ip_address(answer)
                     except ValueError:
                         continue
-                    ttl = _number(ttls[index], 'TTL', 2**32 - 1) if index < len(ttls) else 0
+                    ttl = min(lifetimes[index], lifetime_bound) if index < len(lifetimes) else 0
                     records.append(dict(name=domain, type=1 if ip.version == 4 else 28, value=str(ip), ttl=ttl))
-                rcode = int(_number(item.get('rcode', 0), 'rcode', 15))
+                rcode = _integer(item.get('rcode', 0), 'rcode', 15)
+                if type(item.get('TC', False)) is not bool:
+                    raise ValueError('Zeek TC must be a JSON boolean')
                 event.update(kind='dns', actor_ip=src, domain=domain,
                     dns=dict(domain=domain, transaction=item.get('trans_id', line), response=True,
-                             rcode=rcode, truncated=bool(item.get('TC', False)), answers=records),
+                             rcode=rcode, qtype=qtype, qclass=qclass,
+                             truncated=item.get('TC', False), answers=records),
                     summary='Zeek DNS: ' + domain)
             else:
                 event['summary'] = f'Zeek {event["protocol"]} connection · {event["conn_state"] or "unknown state"}'
             events.append(event)
     elif kind == 'netguard':
-        windows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        windows = [json_document(line) for line in text.splitlines() if line.strip()]
         for window_index, window in enumerate(windows):
+            object_fields(window, ('window_seconds', 'flows'))
             seconds = _number(window['window_seconds'], 'window_seconds', 86400)
             if not seconds:
                 raise ValueError('Window duration must be positive')
             # The original flow format has durations, not wall-clock event timestamps.
             observed = timestamp(window.get('timestamp', '1970-01-01T00:00:00Z'))
+            if not isinstance(window['flows'], list):
+                raise ValueError('Flow windows require a flows array')
             for flow in window['flows']:
+                object_fields(flow, ('src_ip','dst_ip','src_port','dst_port','protocol','bytes','packets'))
                 src, dst = str(ipaddress.ip_address(flow['src_ip'])), str(ipaddress.ip_address(flow['dst_ip']))
                 protocol = _integer(flow['protocol'], 'protocol', 255)
                 event = dict(id=f'f{len(events) + 1:06d}', timestamp=observed, kind='flow', src_ip=src,

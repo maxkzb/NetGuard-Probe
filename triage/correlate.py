@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 
 from .intelligence import epoch, match_domain
 
-RULE_VERSION = 'triage-rules/1.0'
+RULE_VERSION = 'triage-rules/1.1'
 INTERNAL_NETWORKS = tuple(ipaddress.ip_network(value) for value in (
     '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'))
 
@@ -33,6 +33,12 @@ def connection_evidence(events):
         key = (event['src_ip'], event['dst_ip'], event['src_port'], event['dst_port'])
         reverse = (key[1], key[0], key[3], key[2])
         flags, now = event.get('tcp_flags', 0), epoch(event['timestamp'])
+        if flags & 4:
+            # A reset terminates both directions of a pending handshake.
+            for candidate in (key, reverse):
+                pending.pop(candidate, None)
+                synacks.pop(candidate, None)
+            continue
         if flags & 2 and not flags & 16:
             pending[key] = event
             synacks.pop(key, None)
@@ -55,18 +61,21 @@ def connection_evidence(events):
 
 def resolved_addresses(dns):
     """Follow answer-owner/CNAME relationships and use the shortest TTL in each path."""
-    owners = {dns['domain']: 2**32 - 1}
+    owner, minimum_ttl, visited = dns['domain'], 2**32 - 1, set()
     records = dns['answers']
-    for _ in range(8):
-        changed = False
-        for record in records:
-            if record['type'] == 5 and record['name'] in owners and record['value'] not in owners:
-                owners[record['value']] = min(owners[record['name']], record['ttl'])
-                changed = True
-        if not changed:
-            break
-    return [(r['value'], min(r['ttl'], owners[r['name']])) for r in records
-            if r['type'] in (1, 28) and r['name'] in owners]
+    for _ in range(9):
+        if owner in visited:
+            return []
+        visited.add(owner)
+        aliases = [r for r in records if r['name'] == owner and r['type'] == 5]
+        addresses = [r for r in records if r['name'] == owner and r['type'] in (1, 28)]
+        if not aliases:
+            return [(r['value'], min(r['ttl'], minimum_ttl)) for r in addresses]
+        if addresses or len({r['value'] for r in aliases}) != 1:
+            return []
+        minimum_ttl = min(minimum_ttl, *(r['ttl'] for r in aliases))
+        owner = aliases[0]['value']
+    return []
 
 
 def _case(key, title, category, severity, outcome, actor, domain, events, explanation, recommendation):
@@ -101,10 +110,11 @@ def analyze(events, snapshot, run_id):
         if event['kind'] == 'dns' and match_domain(event['domain'], indicators):
             grouped[(event['actor_ip'], event['domain'])].append(event)
     for (actor, domain), group in grouped.items():
-        matches, blocked, blocked_event = [], False, None
+        matches, blocked, blocked_event, other_answers = [], False, None, set()
         for event in group:
             dns = event['dns']
-            if not dns['response'] or dns['rcode'] != 0 or dns.get('truncated'):
+            if (not dns['response'] or dns['rcode'] != 0 or dns.get('truncated')
+                    or dns.get('opcode', 0) != 0 or dns.get('qclass', 1) != 1):
                 continue
             for address, ttl in resolved_addresses(dns):
                 if address in snapshot.get('sinkhole_ips', []):
@@ -112,6 +122,7 @@ def analyze(events, snapshot, run_id):
                     blocked_event = event
                     continue
                 begin = epoch(event['timestamp'])
+                other_answers.add(address)
                 if ttl <= 0:
                     continue
                 end = begin + min(ttl, 86400)
@@ -132,7 +143,7 @@ def analyze(events, snapshot, run_id):
             outcome, severity = 'attempted', 'medium'
             title = 'Connection attempt after a listed-domain lookup'
             explanation = 'A connection attempt to a matching DNS answer was observed within its TTL. A complete TCP handshake was not observed.'
-        elif blocked:
+        elif blocked and not other_answers:
             outcome, severity = 'blocked', 'low'
             title = 'Listed-domain lookup returned a configured sinkhole'
             explanation = ('The DNS answer contains an address explicitly identified as a sinkhole in this intelligence snapshot. '
@@ -142,6 +153,9 @@ def analyze(events, snapshot, run_id):
             title = 'Listed-domain lookup with limited follow-on evidence'
             explanation = ('The capture contains a matching DNS lookup. No related connection was correlated within the available DNS TTL and capture visibility. '
                            'A lookup alone does not establish access or compromise.')
+            if blocked and other_answers:
+                explanation = ('DNS evidence includes both configured sinkhole and other addresses. Blocking cannot be established from this mixed response context. '
+                               'No follow-on connection was correlated within the available visibility.')
         extra = ([lookup[chosen['dns_id']]] + [lookup[i] for i in chosen['evidence']]) if chosen else ([blocked_event] if blocked_event else [])
         evidence = group[:490] + extra
         finding = _case(f'{run_id}:{actor}:{domain}', title, 'LISTED_DOMAIN', severity, outcome, actor, domain,
@@ -149,6 +163,7 @@ def analyze(events, snapshot, run_id):
         indicator = match_domain(domain, indicators)
         known_at = indicator.get('added_at') or snapshot['fetched_at']
         finding.update(indicator=indicator['domain'], snapshot_id=snapshot['id'],
+                       mixed_sinkhole_answers=bool(blocked and other_answers),
                        evidence_count=len({e['id'] for e in group + extra}),
                        first_seen=min(e['timestamp'] for e in group + extra),
                        last_seen=max(e['timestamp'] for e in group + extra),
@@ -204,21 +219,26 @@ def analyze(events, snapshot, run_id):
 
 def summarize(events, findings):
     devices = {}
-    internal = {ip for e in events for ip in (e['src_ip'], e['dst_ip']) if _internal(ip)}
-    selected = internal or {e['src_ip'] for e in events}
+    addresses = {ip for e in events for ip in (e['src_ip'], e['dst_ip'])}
+    internal = {ip for ip in addresses if _internal(ip)}
+    selected = (internal or {e['src_ip'] for e in events}) | {c['src_ip'] for c in findings}
     for event in events:
         for address in {event['src_ip'], event['dst_ip']} & selected:
             d = devices.setdefault(address, dict(ip=address, events=0, bytes=0, domains=set(), peers=set(),
-                                                  first_seen=event['timestamp'], last_seen=event['timestamp']))
+                                                  timestamp_known=True, first_seen=event['timestamp'], last_seen=event['timestamp']))
             d['events'] += 1
             d['bytes'] += event['bytes']
             d['last_seen'] = event['timestamp']
+            d['timestamp_known'] = d['timestamp_known'] and event.get('timestamp_known', True)
             d['peers'].add(event['dst_ip'] if address == event['src_ip'] else event['src_ip'])
             if event['domain']:
                 d['domains'].add(event['domain'])
+    case_index = defaultdict(list)
+    for finding in findings:
+        case_index[finding['src_ip']].append(finding['id'])
     for d in devices.values():
         d['domains'], d['peers'] = sorted(d['domains']), sorted(d['peers'])
-        d['case_ids'] = [c['id'] for c in findings if c['src_ip'] == d['ip']]
+        d['case_ids'] = case_index[d['ip']]
     start, end = epoch(events[0]['timestamp']), epoch(events[-1]['timestamp'])
     bins = [dict(time=start + max(end - start, 1) * i / 32, events=0, bytes=0) for i in range(32)]
     for event in events:

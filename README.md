@@ -1,254 +1,197 @@
-# NetGuard-Probe
+# NetGuard Triage
 
-A C++17 Ethernet/IPv4 telemetry probe and Python hybrid intrusion prevention
-engine for Linux. Directional five-tuple flow aggregation connects bounded packet
-capture to explainable rules, optional Isolation Forest inference, SQLite audit
-records, and explicitly enabled nftables enforcement.
+**A local network-investigation workspace: import evidence, explain findings,
+document decisions, and export a defensible incident report.**
 
-This is an engineering portfolio implementation with reproducible fixtures and
-tests. Production deployment requires environment-specific performance testing,
-trusted telemetry transport, retention policy, baseline curation, and review of
-the firewall policy. Validation on the authoring host is recorded in
-`VALIDATION.md`; unexecuted Linux checks are not presented as passing.
+The application extends NetGuard-Probe with a complete graphical investigation
+workflow. It distinguishes domain lookups, sinkhole responses, connection
+attempts, and observed TCP handshakes, keeping source evidence and intelligence
+context attached to each finding.
 
-## Architecture
+Independent portfolio project. No affiliation with or endorsement by NASK or
+CERT Polska. Included `.test` indicators are simulated demonstration data.
+
+## Open the application
+
+Requires Python 3.10+ and a modern browser. The Triage application has **no pip,
+npm, compiler, administrator, or cloud-service requirements**.
+
+On Windows, double-click **`Start-NetGuard.cmd`** in this folder. It starts the
+local server and opens your browser.
+
+Or use a terminal on Windows, Linux, or macOS:
+
+```bash
+python run_triage.py --open-browser
+```
+
+Open **http://127.0.0.1:8765**. On systems where Python is named `python3`, use
+`python3 run_triage.py --open-browser`. Keep the terminal open while using the
+application; press Ctrl+C there to stop it. To select a different port:
+
+```bash
+python run_triage.py --port 8766 --open-browser
+```
+
+The first launch opens a reproducible simulated office dataset. Your own imports,
+notes, and case statuses persist between restarts in the ignored `data/` folder.
+Demo loading is idempotent and preserves existing investigations.
+
+## What you can do
+
+- **Investigation inbox:** filter findings by host/domain, priority, and lifecycle
+  status; see observed traffic, source devices, and sinkhole outcomes.
+- **Case investigation:** trace DNS and connection evidence, inspect original
+  packet bytes, save notes, update status, and view the audit trail.
+- **Device views:** inspect domains, peers, evidence counts, and related cases.
+- **Evidence explorer:** search and paginate original normalized observations;
+  download a single packet as valid PCAP or the unmodified source artifact.
+- **Intelligence:** import domain lists or immutable JSON snapshots, or explicitly
+  fetch CERT Polska's public warning list. Existing cases retain their snapshot.
+- **Reports:** generate English or Polish HTML, Markdown, and JSON reports with
+  source hashes, rule context, evidence, notes, recommendations, and limitations.
+  HTML reports support browser printing and Save as PDF.
+
+The GUI is responsive and includes keyboard navigation, focus containment for
+dialogs, accessible labels, reduced-motion support, and escaped untrusted data.
+It uses local HTML/CSS/JavaScript without external scripts, fonts, or trackers.
+
+## Five-minute demo
+
+The bundled simulation has **291 packets, eight devices, and four findings**:
+
+| Source | Observation | Expected interpretation |
+| --- | --- | --- |
+| `10.24.1.23` | Listed-domain DNS answer followed by a complete TCP handshake | Connection to a resolved address; hostname attribution and infection remain unproven |
+| `10.24.1.41` | Listed-domain reply points to an explicitly configured sinkhole | Consistent with DNS blocking; separate from communication with the original target |
+| `10.24.1.18` | Listed-domain query receives NXDOMAIN | DNS evidence only; incomplete visibility |
+| `10.24.1.52` | SYN probes to 25 destination ports | Port-probing pattern; check whether the scanner was authorized |
+
+Normal simulated HTTPS clients `10.24.1.12` and `10.24.1.16` have no findings.
+The fixture generates no transmitted traffic and requires no malware execution.
+The simulated TLS-shaped payloads are not cryptographic TLS sessions.
+
+See [the interview demonstration](docs/INTERVIEW-DEMO.md) for a concise walkthrough.
+
+## Import your own evidence
+
+Click **Import evidence**, select a format, choose a file and intelligence
+snapshot, then select **Analyze evidence**. Each import is limited to 20 MiB and
+50000 packets/events. Files stay on this computer.
+
+Supported formats:
+
+- **Classic Ethernet PCAP 2.4:** both byte orders and microsecond/nanosecond
+  timestamps. Decode Ethernet, up to two VLAN tags, IPv4, TCP, UDP, ICMP, and DNS
+  over UDP. Convert PCAPNG to classic PCAP in Wireshark before importing.
+- **Zeek JSON lines:** `conn.log` and `dns.log` records, one JSON object per line.
+  Use JSON logging rather than Zeek's tab-separated default. DNS correlation uses
+  `answers` and `TTLs`; absent TTLs do not create an invented address lifetime.
+- **NetGuard flow JSON lines:** one `{window_seconds, flows}` object per line,
+  compatible with the existing C++ exporter's `--out-json` output. Optional
+  top-level `timestamp` provides the window's wall-clock time. Existing exports
+  without it retain an explicit time-unknown label. Flow summaries cannot supply
+  DNS names, packet bytes, or proof of completed TCP handshakes.
+
+The existing sample PCAP at `netlab/sample_attack.pcap` can also be imported to
+inspect the original SYN-flood and port-scan examples in the GUI.
+
+To run against your own indicators, open **Intelligence**, import a newline
+domain list, or use this JSON snapshot format:
+
+```json
+{
+  "source": "Internal incident intelligence",
+  "fetched_at": "2026-11-26T08:00:00Z",
+  "domains": [
+    {"domain": "suspicious.example.test", "added_at": "2026-11-25T12:00:00Z"}
+  ],
+  "sinkhole_ips": ["192.0.2.254"]
+}
+```
+
+Subdomains match their listed parent at label boundaries. Addition timestamps
+are optional; retrieval time is used when they are unavailable. Intelligence
+that became available after the observed event is labeled retrospective.
+
+**Fetch CERT list** downloads the fixed public domain feed on request. It does
+not submit captures or case data. A network failure preserves existing snapshots.
+The public domain text feed does not itself define sinkhole IP addresses; these
+must be explicitly supplied if required. Review the [official list documentation](https://cert.pl/lista-ostrzezen/).
+
+Re-importing a source with another snapshot creates a separate analysis. Repeating
+the same source/snapshot/rule combination opens the existing investigation and
+preserves notes. To start without the simulation:
+
+```bash
+python run_triage.py --no-demo --data-dir private-investigations
+```
+
+Import intelligence first when starting with an empty data directory.
+
+## Verification
+
+The application tests require only Python:
+
+```bash
+python tests/test_triage.py
+python tests/evaluate_triage.py
+```
+
+The suite covers malformed and truncated input, DNS compression, byte orders,
+timestamp precision, label matching, TTL expiry, CNAME scope, incomplete and
+incorrect handshakes, Zeek/flow adapters, benign SYN-ACK replies, retrospective
+intelligence, original artifact hashes, packet downloads, persistence, duplicate
+imports, status conflicts, escaped bilingual reports, Host/Origin/token checks,
+and a real HTTP import-to-annotation-to-report round trip.
+
+The evaluation script measures five fresh demo imports and reports fixture
+coverage and observed latency. These measurements do not establish real-world
+detection accuracy or production throughput. GitHub Actions includes a separate
+Triage matrix for Windows/Linux with Python 3.10/3.12, plus the original Linux
+C++/libpcap pipeline. Added CI configuration is not a claim that remote CI has run.
+
+## Scope and storage
+
+The server is deliberately loopback-only and single-user. Runtime mutation
+tokens, Host/Origin validation, bounded requests, parameterized SQL, and output
+escaping protect the local application boundary. There is no public hosting,
+multi-user authentication, automatic firewall action, live capture in the GUI,
+HTTPS decryption, or automatic infection verdict.
+
+PCAP parsing excludes IPv6, fragmented IPv4, and DNS-over-TCP. Zeek logs may
+contain IPv6 addresses. Capture loss, shared IPs, NAT, encrypted DNS, and missing
+packets can limit interpretation. Scan rules use fixed 60-second buckets; a
+scan crossing a bucket boundary may be divided. No model is trained on imported
+traffic by the Triage application.
+
+The `data/` directory contains `triage.db` and hash-addressed original sources.
+Back it up after stopping the server. There is no automatic retention purge.
+It is excluded from Git to keep captures and notes out of your repository.
+
+## Repository layout
 
 ```text
- DATA PLANE (C++17, Linux)
- Ethernet / VLAN / IPv4 / TCP / UDP / ICMP
-                  |
- main: Sniffer -- bounded SafeQueue<ParsedPacket> -- Worker
-   libpcap / AF_PACKET / classic PCAP                 |
-                                           mutex-protected FlowTable
-                                                    |
-                          live: periodic Exporter / offline: final flush
-                                                    |
-                                     JSONL + HTTP POST /api/v1/flows
-                                                    |
- CONTROL PLANE (Python 3.10+)                        v
- REST API --> schema validation --> per-source window aggregation
-                                      |               |
-                       Shannon entropy + rules   IsolationForest
-                                      |          known-good baseline
-                                      +-------+-------+
-                                              |
-                                  SQLite telemetry + incidents
-                                              |
-                                LinuxFirewallIPS (dry-run default)
-                                              |
-                          nft inet netguard: timed blackhole sets
-                              input / forward hooks, timeout 600s
+run_triage.py             Cross-platform application entry point
+Start-NetGuard.cmd        Windows launcher
+triage/
+  server.py              Local API and static-file serving
+  ingest.py              Safe PCAP and log normalization
+  intelligence.py        Domain snapshots and matching
+  correlate.py           Versioned evidence interpretation
+  store.py               Transactional persistence and provenance
+  reports.py             Bilingual report generation
+  demo.py                Reproducible simulated network
+  web/                   GUI: index.html, style.css, app.js
+tests/test_triage.py      Application regression/integration tests
+tests/evaluate_triage.py  Measured fixture evaluation
+probe-cpp/               Original C++17 sensor
+engine-python/           Original rule/ML detection and optional Linux IPS
+netlab/                  Original namespace lab and attack PCAP generator
+docs/                    Architecture, demo guide, original probe documentation
 ```
 
-## Quick start on Ubuntu / WSL2 Ubuntu
-
-Run these commands inside a Linux shell, in this repository. Windows Python can
-run the engine, fixture generator, and Python tests, but AF_PACKET, network
-namespaces, and nftables require Linux. A Winsock compatibility path also permits
-building and running the C++ offline reader on Windows; use a C++17 toolchain and
-link `ws2_32`. Live WSL2 visibility depends on its
-virtual network configuration; capture the relevant Linux interface.
-
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential cmake python3 python3-venv python3-pip curl iproute2 nftables
-# Optional: sudo apt-get install -y libpcap-dev
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r engine-python/requirements.txt
-make -C probe-cpp
-python3 netlab/traffic_generator.py --out-pcap netlab/sample_attack.pcap
-make -C probe-cpp test
-python3 tests/test_pipeline.py
-bash tests/e2e.sh
-```
-
-`python tests/e2e.py` performs the same subprocess-and-curl verification on Linux
-or Windows (choose another executable with `--probe`). Set `NETGUARD_PROBE` to a
-native executable path to enable the C++ integration case in Python tests on
-Windows. The Linux build and privileged networking checks still require Linux.
-
-The PCAP fixture has 338 Ethernet frames spanning 3.37 seconds: a normal TLS-shaped
-TCP session (client `192.168.10.25`, 23 frames including a server SYN-ACK),
-250 SYN packets from `203.0.113.66`, and 65 probes to ports 20 through 84 from
-`198.51.100.99`. The synthetic TLS application records illustrate telemetry,
-not a cryptographically valid TLS session. No packets are transmitted by the
-generator. The expected result is exactly `TCP_SYN_FLOOD` and `RECON_PORT_SCAN`.
-
-Run the services manually in two terminals:
-
-```bash
-python3 engine-python/app.py --host 127.0.0.1 --port 8000 --db netguard.db
-```
-
-```bash
-./probe-cpp/netguard-probe --pcap netlab/sample_attack.pcap --out-json flows.jsonl
-curl -fsS http://127.0.0.1:8000/api/v1/incidents
-curl -fsS http://127.0.0.1:8000/api/v1/health
-```
-
-Use a fresh database when checking the exact incident count. Every accepted
-submission creates new telemetry and incidents; replay is intentionally not
-deduplicated. `tests/e2e.sh` owns a temporary database and removes it at exit.
-Port 8000 must be free before running that script.
-
-An alternative build is:
-
-```bash
-cmake -S probe-cpp -B build
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
-
-## Capture and flow semantics
-
-```bash
-sudo ./probe-cpp/netguard-probe --interface eth0 --host 127.0.0.1 --port 8000 --window 10 --out-json live.jsonl
-```
-
-CLI aliases: `-i/--interface`, `-r/--pcap`, `-o/--out-json`, `-H/--host`,
-`-p/--port`, `-w/--window`. Choose exactly one capture source. Hosts are numeric
-IPv4 addresses, avoiding unbounded DNS lookup. Output is append-only JSON Lines;
-each line contains one complete window. Live capture needs root or `CAP_NET_RAW`;
-offline reading needs neither.
-
-The queue holds 65,536 decoded packets and drops new arrivals at capacity. The
-flow table caps active keys at 100,000 per window. Shutdown drains the queue,
-joins the worker and exporter, and flushes remaining flows. Queue overflow, flow
-overflow, or export failure yields exit status 2; capture/configuration errors
-yield 1. Logs report accepted, invalid, queue-dropped, and flow-dropped packets.
-Kernel/libpcap capture losses are not included in these application counters.
-
-Flows are directional `(src_ip, dst_ip, src_port, dst_port, protocol)` keys.
-TCP flag counters count packets carrying each flag, rather than flag transitions.
-ICMP uses zero ports. Bytes include Ethernet headers and VLAN tags through the
-IPv4 total length; Ethernet padding and FCS are excluded. Payload bytes exclude
-IP and transport headers. Duration is last minus first capture timestamp.
-Truncated frames, invalid header lengths, unsupported protocols, and all IPv4
-fragments are rejected. IPv6, IP reassembly, checksum verification, and tunnels
-are outside this decoder's supported scope. At most two VLAN tags are accepted.
-
-The fallback reads classic PCAP 2.4 Ethernet files in either byte order, with
-microsecond or nanosecond timestamps. It bounds packet allocations to 16 MiB and
-rejects structural truncation; PCAPNG requires libpcap. Header availability selects
-the libpcap path with `__has_include`; both build systems verify its link library
-and define `NETGUARD_NO_PCAP` when it cannot be linked.
-
-Offline mode uses one window over the whole file, with a minimum duration of
-1 ms. Live windows reflect worker processing time, not strict event-time buckets;
-queue backlog can shift packets across boundaries. Threshold sensitivity depends
-on window size. SYN/ACK ratios are measured per source across directional flows
-and are heuristic; they do not reconstruct bidirectional TCP sessions.
-
-## Detection and model lifecycle
-
-| Incident | Condition per source and window |
-| --- | --- |
-| `TCP_SYN_FLOOD` | SYN >= 80 and SYN / max(ACK, 1) >= 4 |
-| `RECON_PORT_SCAN` | >= 20 unique destination ports and packet-weighted Shannon entropy >= 3.8 bits |
-| `UDP_VOLUMETRIC_FLOOD` | UDP Ethernet bytes * 8 / seconds >= 5,000,000 bits/s |
-| `ML_FLOW_ANOMALY` | Trained IsolationForest predicts -1, with no deterministic finding |
-
-Features are packet rate, byte rate, SYN/ACK ratio, distinct destination ports,
-port entropy, and UDP Mbps. Models use 150 estimators, fixed seed 42, and
-contamination 0.01. Rules can emit multiple findings for a source; ML runs only
-when rules have not explained it.
-
-The engine never self-trains on untrusted incoming telemetry. Provide a JSON
-array of validated known-good windows via `--baseline baseline.json`; at least
-32 source-window observations are required. Each window uses the same schema as
-the POST API. Baseline selection and labels are operator responsibilities. A
-missing scikit-learn installation disables ML training safely; rules remain
-active. Without `--baseline`, health reports `ml_trained: false`. The test suite
-trains a separate model on known-good fixture-derived observations to exercise
-the inference path. Model persistence, drift management, and automatic retraining
-are intentionally left to deployment policy.
-
-## REST API and persistence
-
-`POST /api/v1/flows` accepts a JSON object with positive finite
-`window_seconds` (maximum 86400) and `flows` (maximum 100000). Flow objects carry
-`src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`, `packets`, `bytes`,
-`payload_bytes`, `syn`, `ack`, `rst`, `fin`, `psh`, `min_ttl`, `max_ttl`, and
-`duration_us`. Addresses are IPv4 strings; other fields are bounded nonnegative
-integers. A successful POST returns accepted flow and incident counts.
-
-`GET /api/v1/incidents` returns the latest 100 incidents, newest first.
-`GET /api/v1/health` returns readiness, dry-run mode, and ML training state.
-SQLite stores windows and findings with UTC timestamps using parameterized SQL,
-WAL journaling, and synchronized access across HTTP threads. Request bodies are
-limited to 16 MiB, with a five-second socket timeout and at most 16 concurrent
-HTTP worker threads (excess connections are closed). The native exporter uses
-one two-second deadline covering connect, send, and response status reads.
-
-The API trusts its local sender. It has no authentication or TLS and must remain
-on loopback, or behind an authenticated TLS gateway with request/concurrency
-limits. Do not expose it directly to untrusted networks. Keep the engine
-unprivileged in dry-run mode. SQLite retention and rotation must be managed by
-the operator; the repository does not automatically delete audit records.
-
-HTTP delivery is best-effort. Flushing removes flows from memory; failed sends
-are logged and cause a nonzero probe exit. Configure JSONL output for recovery.
-There are no automatic retries, avoiding accidental duplicate enforcement; a
-durable spool, acknowledgements, and idempotent ingestion are needed for stronger
-delivery guarantees. SQLite window and incident writes are individually committed;
-they are not an atomic ingestion transaction across the whole request.
-
-## nftables enforcement and isolated lab
-
-Dry-run is the default and never calls nftables. Enforce only in an authorized,
-isolated environment:
-
-```bash
-sudo .venv/bin/python engine-python/app.py --enforce-nftables --db netguard.db
-```
-
-The engine creates `table inet netguard`, IPv4 `blackhole` and IPv6 `blackhole6`
-sets with a 600-second timeout, and input/forward drop hooks. An existing table
-causes startup failure so an unknown policy is never overwritten. Elements are
-added with a 600-second timeout; do not rely on repeated adds extending an active
-ban on every kernel version. See the [nftables timeout documentation](https://wiki.nftables.org/wiki-nftables/index.php/Element_timeouts).
-IP validation precedes command creation;
-subprocesses use argument arrays and nft stdin without a shell. Loopback and
-unspecified addresses are protected. The telemetry decoder itself is IPv4-only.
-Review allowlists for your management addresses before enabling enforcement.
-An enforcement failure is logged while the incident remains in SQLite.
-
-```bash
-sudo nft list table inet netguard
-# Explicit cleanup after stopping the enforcing engine:
-sudo nft delete table inet netguard
-sudo bash netlab/setup_topology.sh
-sudo ip netns exec ns_router ./probe-cpp/netguard-probe --interface ng-r1
-# Stop the probe and namespace processes before teardown:
-sudo bash netlab/teardown_topology.sh
-```
-
-```text
-ns_attacker                  ns_router                    ns_victim
-10.10.1.2/24 -- ng-a <-> ng-r1 10.10.1.1/24
-                             10.10.2.1/24 ng-r2 <-> ng-v -- 10.10.2.2/24
-                             IPv4 forwarding enabled
-```
-
-The generator writes documentation-address fixtures and does not inject traffic
-into this lab. The API must be reachable from the probe's namespace: for a lab
-run, start the engine in `ns_router` as well, or configure a reachable endpoint.
-Setup refuses preexisting namespace/interface names and rolls back resources on
-failure. Teardown refuses namespaces containing running processes. Forwarding is
-enabled only inside `ns_router`.
-
-## Verification and repository publishing
-
-Python tests verify independent Scapy PCAP decoding, exactly two expected
-incidents, absence of alerts for the normal source, boundary thresholds,
-entropy, invalid inputs, dry-run/allowlist safety, SQLite persistence, ML
-training/fallback, and HTTP round trips. A separate Linux-only test invokes the
-real C++ binary against the API. C++ tests exercise length checks, VLAN, UDP,
-ICMP, fragments, timestamps, and concurrent queue draining. Linux CI tests
-libpcap and fallback builds, Make, CMake, and the full curl-based pipeline.
-
-```bash
-git remote add origin https://github.com/maxkzb/NetGuard-Probe.git
-git push -u origin HEAD
-```
+See [Triage architecture and API](docs/TRIAGE-ARCHITECTURE.md) for implementation
+decisions. [Original probe documentation](docs/PROBE.md) retains the C++ build,
+live capture, ML-baseline, and nftables instructions. The earlier probe validation
+limits remain in `VALIDATION.md`; the GUI does not resolve those host restrictions.

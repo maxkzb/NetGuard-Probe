@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#112232" />
+    <meta
+      name="description"
+      content="A local workspace for evidence-based network incident investigation."
+    />
+    <title>NetGuard Triage · Investigation workspace</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <aside class="sidebar" aria-label="Main navigation">
+      <a class="brand" href="#/inbox" aria-label="NetGuard Triage home"
+        ><span id="brand-mark"></span
+        ><span>NetGuard<small>TRIAGE WORKSPACE</small></span></a
+      >
+      <div class="nav-caption">INVESTIGATE</div>
+      <nav id="navigation"></nav>
+      <div class="sidebar-note">
+        <span class="note-mark">N</span><strong>Follow the evidence.</strong>
+        <p>Turn network observations into a clear, defensible account.</p>
+        <button class="sidebar-link" data-action="about">
+          About this workspace
+        </button>
+      </div>
+      <footer class="sidebar-footer">
+        <span id="local-icon"></span>
+        <div>
+          Local workspace<small>Offline analysis · no enforcement</small>
+        </div>
+      </footer>
+    </aside>
+    <div class="shell">
+      <header class="topbar">
+        <button
+          class="icon-button mobile-menu"
+          id="menu-toggle"
+          aria-label="Toggle navigation"
+        ></button>
+        <span class="workspace-label">WORKSPACE</span>
+        <select id="run-select" aria-label="Select investigation dataset">
+          <option>Loading datasets…</option>
+        </select>
+        <div class="top-spacer"></div>
+        <label class="global-search"
+          ><span id="search-icon"></span
+          ><input
+            id="global-search"
+            type="search"
+            aria-label="Search hosts, domains, or evidence"
+            placeholder="Search hosts, domains, evidence"
+          /><kbd>↵</kbd></label
+        >
+        <button class="button primary" data-action="import" id="import-button">
+          Import evidence
+        </button>
+        <span class="avatar" title="Local analyst">LA</span>
+      </header>
+      <main id="main" tabindex="-1">
+        <div class="boot">
+          <span class="loader"></span>
+          <h1>Opening your investigation workspace</h1>
+          <p>Loading local datasets and case records.</p>
+        </div>
+      </main>
+      <footer class="main-footer">
+        <span>NetGuard Triage <span id="version">1.0</span></span
+        ><span>Evidence first. Conclusions with context.</span
+        ><span id="dataset-footnote">Local analysis</span>
+      </footer>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <div id="modal-root"></div>
+    <div id="drawer-root"></div>
+  </body>
+</html>

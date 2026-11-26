@@ -247,8 +247,3 @@ training/fallback, and HTTP round trips. A separate Linux-only test invokes the
 real C++ binary against the API. C++ tests exercise length checks, VLAN, UDP,
 ICMP, fragments, timestamps, and concurrent queue draining. Linux CI tests
 libpcap and fallback builds, Make, CMake, and the full curl-based pipeline.
-
-```bash
-git remote add origin https://github.com/maxkzb/NetGuard-Probe.git
-git push -u origin HEAD
-```

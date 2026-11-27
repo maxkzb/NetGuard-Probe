@@ -1,0 +1,129 @@
+.hp-sources {
+  margin-bottom: 28px;
+}
+.hp-source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 20px 24px;
+  border-top: 1px solid var(--line);
+}
+.hp-source-row strong {
+  font-size: 15px;
+  margin-right: 12px;
+}
+.hp-source-row p {
+  margin: 7px 0;
+  font-size: 13px;
+}
+.hp-source-row small,
+.hp-source-actions small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.hp-source-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 230px;
+}
+.hp-source-error {
+  color: #a25720;
+}
+.hp-cell-detail {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hp-limit {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin: 18px 0;
+}
+.hp-session-counts {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+.hp-session-counts span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.hp-session-counts b {
+  font-size: 20px;
+  color: var(--ink);
+  margin-right: 5px;
+}
+.hp-raw {
+  background: #102333;
+  color: #e0edf1;
+  padding: 20px;
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 420px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 20px 0;
+}
+.hp-checkbox {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+}
+.pill.info {
+  background: #edf2f6;
+  color: #536b80;
+}
+.pill.failed_login {
+  background: #fff4de;
+  color: #8a6217;
+}
+.case-header.info {
+  border-left: 4px solid #7a96aa;
+}
+[hidden] {
+  display: none !important;
+}
+@media (max-width: 800px) {
+  .hp-source-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .hp-source-actions {
+    justify-content: flex-start;
+  }
+  .toolbar {
+    flex-wrap: wrap;
+  }
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+#hp-status {
+  flex-wrap: wrap;
+}
+#hp-status select {
+  flex: 1 1 130px;
+}
+#hp-status .button {
+  flex-shrink: 0;
+}

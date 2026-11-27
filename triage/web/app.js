@@ -166,6 +166,7 @@ function navigation() {
       ["open", "investigating"].includes(c.status),
     ).length || 0;
   $("#navigation").innerHTML = [
+    ["honeypot", "network", "Honeypot sessions"],
     ["inbox", "inbox", "Investigation inbox"],
     ["devices", "devices", "Devices"],
     ["evidence", "evidence", "Evidence explorer"],
@@ -174,7 +175,7 @@ function navigation() {
   ]
     .map(
       ([view, symbol, label]) =>
-        `<a href="#/${view}" class="nav-item ${state.view === view || (view === "inbox" && state.view === "case") ? "active" : ""}" ${state.view === view ? 'aria-current="page"' : ""}>${icon(symbol)}<span>${label}</span>${view === "inbox" ? `<span class="nav-count">${count}</span>` : ""}</a>`,
+        `<a href="#/${view}" class="nav-item ${state.view === view || (view === "inbox" && state.view === "case") || (view === "honeypot" && state.view === "session") ? "active" : ""}" ${state.view === view ? 'aria-current="page"' : ""}>${icon(symbol)}<span>${label}</span>${view === "inbox" ? `<span class="nav-count">${count}</span>` : ""}</a>`,
     )
     .join("");
 }
@@ -217,8 +218,10 @@ async function loadWorkspace(id) {
 
 async function route() {
   const ticket = ++renderEpoch;
-  const [, view = "inbox", encoded = ""] = location.hash.split("/");
+  const [, view = "honeypot", encoded = ""] = location.hash.split("/");
   state.view = [
+    "honeypot",
+    "session",
     "inbox",
     "devices",
     "device",
@@ -230,9 +233,22 @@ async function route() {
     ? view
     : "inbox";
   const identifier = decodeURIComponent(encoded);
+  const hpView = ["honeypot", "session"].includes(state.view);
+  $("#run-select").hidden = hpView;
+  $(".workspace-label").textContent = hpView
+    ? "HONEYPOT MONITORING"
+    : "WORKSPACE";
+  $("#import-button").dataset.action = hpView ? "hp-import" : "import";
+  $("#import-button").innerHTML =
+    icon("plus") + (hpView ? "Import Cowrie log" : "Import evidence");
   navigation();
   document.title = `${state.view === "case" ? "Case investigation" : state.view.charAt(0).toUpperCase() + state.view.slice(1)} · NetGuard Triage`;
   try {
+    if (hpView) {
+      if (state.view === "session") await hpSession(identifier);
+      else await hpOverview();
+      return;
+    }
     if (!state.workspace && !["intelligence"].includes(state.view)) {
       main.innerHTML =
         header(
@@ -994,6 +1010,12 @@ $("#run-select").addEventListener("change", async (e) => {
 $("#global-search").addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
+    if (["honeypot", "session"].includes(state.view)) {
+      hpState.query = e.target.value;
+      hpState.offset = 0;
+      navigate("honeypot");
+      return;
+    }
     state.eventQuery = e.target.value;
     state.offset = 0;
     navigate("evidence");

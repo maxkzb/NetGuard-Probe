@@ -16,3 +16,9 @@ test-decoder.exe
 .zig-cache/
 zig-out/
 data/
+lab-ci-data/
+portable-ci-data/
+dist/
+*.spec
+ssh-host.key
+!docs/results/reference-ssh-metrics.json

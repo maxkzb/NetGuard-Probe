@@ -1,7 +1,34 @@
 # NetGuard Triage
 
-**A local network-investigation workspace: import evidence, explain findings,
-document decisions, and export a defensible incident report.**
+**A local honeypot investigation workspace: collect session events automatically,
+explain findings, inspect original records, and document an analyst decision.**
+
+For an administrator or SOC analyst, the core question is: **which honeypot
+sessions only connected, which attempted authentication, and which submitted
+commands?** NetGuard links those observations to exact source events, collection
+provenance, notes, status history and English/Polish reports.
+
+Version 2.0 adds continuous Cowrie JSONL collection and a real SSH interaction
+laboratory. Earlier PCAP, Zeek and flow analysis remains available separately.
+
+**Windows portable package:** extract the release ZIP and run
+`Start-Honeypot-Lab.cmd` for an actual local SSH lab, or `Start-NetGuard.cmd`
+for the collecting dashboard. The portable build needs no separate Python,
+Wireshark, Docker or Npcap installation. It is built locally using
+`scripts/build_windows.py`; source checkouts have the requirements below.
+GitHub's source-code ZIP does not contain the executable. Attach the portable
+package separately to a release, or obtain it from the Windows build artifact.
+
+[Polska instrukcja uruchomienia](docs/HONEYPOT-QUICKSTART-PL.md) ·
+[Architecture and diagram](docs/HONEYPOT-ARCHITECTURE.md) ·
+[Measured validation and limits](docs/HONEYPOT-VALIDATION.md)
+
+The reference lab uses a NetGuard SSH sensor implemented with Paramiko. **It is
+not Cowrie.** Its actual SSH interactions produce records in the Cowrie JSON
+schema, with an explicit producer field. The optional official Cowrie/Docker
+integration is separate; its runtime validation status is documented.
+
+![SSH session to evidence pipeline](docs/assets/honeypot-architecture.svg)
 
 The application extends NetGuard-Probe with a complete graphical investigation
 workflow. It distinguishes domain lookups, sinkhole responses, connection
@@ -33,7 +60,27 @@ application; press Ctrl+C there to stop it. To select a different port:
 python run_triage.py --port 8766 --open-browser
 ```
 
-The first launch opens a reproducible simulated office dataset. Your own imports,
+The default launch starts without synthetic datasets. Open **Honeypot sessions**
+and connect a real Cowrie log path, or import a Cowrie JSONL export. To run the
+reference SSH lab from source:
+
+```bash
+python -m pip install -r requirements-honeypot.txt
+python -m lab.run --open-browser
+```
+
+To run the measured scenarios and exit: `python -m lab.run --check --port 0`.
+To connect an existing sensor: `python run_triage.py --cowrie-log /absolute/path/cowrie.json`.
+The lab's results and raw logs persist in `data/ssh-lab/`. A background HTTP
+control service receives normal traffic, while five SSH scenarios run three
+times. These are controlled protocol interactions, not claims of Internet-wide
+detection accuracy. Synthetic PCAP labs can still be selected explicitly from
+the investigation inbox or started with `--demo`.
+
+If the preferred HTTP port is occupied, a free loopback port is selected and its
+actual URL is printed/opened. Use `--strict-port` to require the requested port.
+
+Your own imports,
 notes, and case statuses persist between restarts in the ignored `data/` folder.
 Demo loading is idempotent and preserves existing investigations.
 

@@ -1,0 +1,2 @@
+# Deliberately known credentials for the isolated controlled lab only.
+root:x:netguard-lab-only

@@ -1,0 +1,162 @@
+{
+  "generated_at": "2026-11-27T10:10:50Z",
+  "sensor_implementation": "NetGuard reference SSH sensor using Paramiko; NOT Cowrie",
+  "transport": "Actual SSH/TCP and HTTP on loopback",
+  "scenario_results": [
+    {
+      "name": "connection-0",
+      "src_port": 58506,
+      "outcome": "connection_only",
+      "alert": false,
+      "actual": "connection_only",
+      "matched": true,
+      "session_id": "2e5c15e7bdf66cf78a42065b"
+    },
+    {
+      "name": "single-rejection-0",
+      "src_port": 58507,
+      "outcome": "failed_login",
+      "alert": false,
+      "actual": "failed_login",
+      "matched": true,
+      "session_id": "0fe31a87042e44e2c10d7185"
+    },
+    {
+      "name": "repeated-rejections-0",
+      "src_port": 58508,
+      "outcome": "credential_guessing",
+      "alert": true,
+      "actual": "credential_guessing",
+      "matched": true,
+      "session_id": "b7692a9a566e7f766b3fe015"
+    },
+    {
+      "name": "accepted-login-0",
+      "src_port": 58509,
+      "outcome": "authenticated",
+      "alert": true,
+      "actual": "authenticated",
+      "matched": true,
+      "session_id": "6acacc9b6e181568313a26a0"
+    },
+    {
+      "name": "command-session-0",
+      "src_port": 58510,
+      "outcome": "shell_activity",
+      "alert": true,
+      "actual": "shell_activity",
+      "matched": true,
+      "session_id": "2738952938b6602687baccfd"
+    },
+    {
+      "name": "connection-1",
+      "src_port": 58511,
+      "outcome": "connection_only",
+      "alert": false,
+      "actual": "connection_only",
+      "matched": true,
+      "session_id": "01a860dc7d603702d2a2d6f5"
+    },
+    {
+      "name": "single-rejection-1",
+      "src_port": 58512,
+      "outcome": "failed_login",
+      "alert": false,
+      "actual": "failed_login",
+      "matched": true,
+      "session_id": "d31d4b7ea1f31721a987813f"
+    },
+    {
+      "name": "repeated-rejections-1",
+      "src_port": 58513,
+      "outcome": "credential_guessing",
+      "alert": true,
+      "actual": "credential_guessing",
+      "matched": true,
+      "session_id": "e39e6b9bd5bc295cea619d58"
+    },
+    {
+      "name": "accepted-login-1",
+      "src_port": 58514,
+      "outcome": "authenticated",
+      "alert": true,
+      "actual": "authenticated",
+      "matched": true,
+      "session_id": "b73a9aa7b51d03fadf27e96d"
+    },
+    {
+      "name": "command-session-1",
+      "src_port": 58515,
+      "outcome": "shell_activity",
+      "alert": true,
+      "actual": "shell_activity",
+      "matched": true,
+      "session_id": "ad31ffcea605e0674de07c04"
+    },
+    {
+      "name": "connection-2",
+      "src_port": 58516,
+      "outcome": "connection_only",
+      "alert": false,
+      "actual": "connection_only",
+      "matched": true,
+      "session_id": "b01c32e0c312191326959874"
+    },
+    {
+      "name": "single-rejection-2",
+      "src_port": 58517,
+      "outcome": "failed_login",
+      "alert": false,
+      "actual": "failed_login",
+      "matched": true,
+      "session_id": "fbb33b87a3e6b1e4702ecf5d"
+    },
+    {
+      "name": "repeated-rejections-2",
+      "src_port": 58518,
+      "outcome": "credential_guessing",
+      "alert": true,
+      "actual": "credential_guessing",
+      "matched": true,
+      "session_id": "4418fc193e0f5d7d4edffd44"
+    },
+    {
+      "name": "accepted-login-2",
+      "src_port": 58519,
+      "outcome": "authenticated",
+      "alert": true,
+      "actual": "authenticated",
+      "matched": true,
+      "session_id": "032ac87d2ad34187b571e188"
+    },
+    {
+      "name": "command-session-2",
+      "src_port": 58520,
+      "outcome": "shell_activity",
+      "alert": true,
+      "actual": "shell_activity",
+      "matched": true,
+      "session_id": "62cc2020a7a0dfcb960d3bce"
+    }
+  ],
+  "expected_sessions": 15,
+  "matched_outcomes": 15,
+  "confusion_matrix": {
+    "true_positive": 9,
+    "false_positive": 0,
+    "true_negative": 6,
+    "false_negative": 0
+  },
+  "precision": 1.0,
+  "recall": 1.0,
+  "ordinary_http_requests": 20,
+  "median_collection_delay_ms": 194.02,
+  "elapsed_seconds": 1.389,
+  "limitations": [
+    "Controlled lab labels define alerts as medium/high-priority honeypot observations, not malicious intent.",
+    "HTTP is a background control outside the SSH sensor; it is not counted as a classifier true negative.",
+    "The repeated-login rule is per session. Cross-session guessing is not detected.",
+    "Collection delay uses sensor and collector wall-clock timestamps on one machine; clock changes can affect it. It is not detection latency.",
+    "Loopback results do not establish real-world accuracy, whole-LAN visibility, Cowrie runtime compatibility or production throughput."
+  ]
+}

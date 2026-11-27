@@ -1,0 +1,21 @@
+name: netguard-cowrie-lab
+services:
+  cowrie:
+    # Official Cowrie v3.1.8, resolved from the registry on 2026-11-27.
+    image: cowrie/cowrie@sha256:115ed9b682dce64a112d6185dcd64c94969599e5b63f13c3e85927a9b2f0292f
+    ports:
+      - "127.0.0.1::2222"
+    volumes:
+      - cowrie-var:/cowrie/cowrie-git/var
+      - ./cowrie.cfg:/cowrie/cowrie-git/etc/cowrie.cfg:ro
+      - ./userdb.txt:/cowrie/cowrie-git/etc/userdb.txt:ro
+    networks: [isolated]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 100
+    mem_limit: 384m
+networks:
+  isolated:
+    internal: true
+volumes:
+  cowrie-var:

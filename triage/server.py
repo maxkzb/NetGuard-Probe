@@ -1,9 +1,12 @@
 """Loopback-only application server with same-origin mutation protection."""
 import argparse
+import errno
 import hmac
 import json
 import logging
 import secrets
+import socket
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +21,8 @@ from .intelligence import build_snapshot, fetch_cert_snapshot
 from .reports import report
 from .store import ConflictError, InvestigationStore
 from .validation import json_document, object_fields
+from .honeypot import Collector, HoneypotStore
+from .honeypot_api import dispatch as honeypot_dispatch
 
 STATIC = Path(__file__).parent / 'web'
 
@@ -25,6 +30,14 @@ STATIC = Path(__file__).parent / 'web'
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = False
     block_on_close = True
+    allow_reuse_address = not hasattr(socket, 'SO_EXCLUSIVEADDRUSE')
+
+    def server_bind(self):
+        # Windows SO_REUSEADDR can let two HTTP servers bind the same port.
+        # Exclusive binding prevents accidentally sharing an unrelated service.
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address, handler):
         self.slots = threading.BoundedSemaphore(16)
@@ -47,8 +60,9 @@ class LocalServer(ThreadingHTTPServer):
             self.slots.release()
 
 
-def create_server(store, port=8765):
+def create_server(store, port=8765, honeypot=None):
     token = secrets.token_urlsafe(32)
+    honeypot = honeypot or HoneypotStore(store)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'NetGuardTriage/' + __version__
@@ -114,6 +128,9 @@ def create_server(store, port=8765):
                 path, query = self.request_info(mutate)
                 value = lambda key, default='': query.get(key, [default])[0]
                 parts = path.strip('/').split('/')
+                if path == '/api/honeypot' or path.startswith('/api/honeypot/'):
+                    honeypot_dispatch(self, honeypot, path, query)
+                    return
                 if not mutate:
                     if path == '/api/session':
                         self.send(200, dict(token=token, version=__version__, mode='local-offline'))
@@ -159,9 +176,9 @@ def create_server(store, port=8765):
                         types = {'html': 'text/html; charset=utf-8', 'md': 'text/markdown; charset=utf-8',
                                  'json': 'application/json; charset=utf-8'}
                         self.send(200, result, types[format], None if format == 'html' else f'netguard-{case["id"]}-{language}.{format}')
-                    elif path in ('/', '/index.html', '/app.js', '/style.css', '/favicon.svg'):
+                    elif path in ('/', '/index.html', '/app.js', '/honeypot.js', '/style.css', '/honeypot.css', '/favicon.svg'):
                         name = 'index.html' if path == '/' else path[1:]
-                        mime = {'index.html': 'text/html', 'app.js': 'text/javascript', 'style.css': 'text/css', 'favicon.svg': 'image/svg+xml'}[name]
+                        mime = {'index.html': 'text/html', 'app.js': 'text/javascript', 'honeypot.js': 'text/javascript', 'style.css': 'text/css', 'honeypot.css': 'text/css', 'favicon.svg': 'image/svg+xml'}[name]
                         self.send(200, (STATIC / name).read_bytes(), mime + '; charset=utf-8')
                     else:
                         self.send(404, dict(error='Route not found'))
@@ -191,6 +208,15 @@ def create_server(store, port=8765):
             except ConflictError as error:
                 self.send(409, dict(error=str(error)))
             except PermissionError as error:
+                # An unread small request body can turn a Windows socket close
+                # into a reset before the client receives the 403 response.
+                length = self.headers.get('Content-Length', '')
+                if length.isdecimal() and int(length) <= 65536:
+                    self.connection.settimeout(.25)
+                    try:
+                        self.rfile.read(int(length))
+                    except (OSError, TimeoutError):
+                        pass
                 self.send(403, dict(error=str(error)))
             except KeyError as error:
                 self.send(404, dict(error=str(error).strip("'")))
@@ -207,11 +233,32 @@ def create_server(store, port=8765):
     return LocalServer(('127.0.0.1', port), Handler)
 
 
+def available_server(store, port, honeypot=None, strict=False):
+    """Bind once; if occupied, ask the OS to allocate a free loopback port."""
+    try:
+        return create_server(store,port,honeypot)
+    except OSError as error:
+        if strict or (error.errno != errno.EADDRINUSE and getattr(error,'winerror',None) != 10048):
+            raise
+        logging.warning('Port %s is occupied; selecting a free local port',port)
+        return create_server(store,0,honeypot)
+
+
+def default_data_directory():
+    if getattr(sys,'frozen',False):
+        return Path(sys.executable).resolve().parent/'data'
+    return Path(__file__).resolve().parents[1]/'data'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--data-dir', type=Path, default=Path(__file__).resolve().parents[1] / 'data')
+    parser.add_argument('--data-dir', type=Path, default=default_data_directory())
     parser.add_argument('--no-demo', action='store_true')
+    parser.add_argument('--demo', action='store_true', help='Explicitly load the synthetic PCAP office lab')
+    parser.add_argument('--strict-port', action='store_true', help='Fail instead of selecting a free port')
+    parser.add_argument('--cowrie-log', action='append', type=Path, default=[], help='Follow a local Cowrie JSONL file')
+    parser.add_argument('--lab-source', action='store_true', help='Label command-line sources as controlled laboratory data')
     parser.add_argument('--open-browser', action='store_true')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
@@ -219,11 +266,18 @@ def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     store = InvestigationStore(args.data_dir)
     try:
-        if not args.no_demo:
+        if args.demo and not args.no_demo:
             seed_demo(store)
-        server = create_server(store, args.port)
+        hp = HoneypotStore(store)
+        paths = args.cowrie_log or [args.data_dir.resolve()/'inbox'/'cowrie.json']
+        for path in paths:
+            hp.add_source(str(path.resolve()),'Controlled SSH lab' if args.lab_source else 'Cowrie log source',args.lab_source)
+        server = available_server(store, args.port, hp, args.strict_port)
+        collector = Collector(hp)
+        collector.start()
         try:
             url = f'http://127.0.0.1:{server.server_port}'
+            (store.directory/'server.json').write_text(json.dumps(dict(url=url,version=__version__)),encoding='utf-8')
             print(f'NetGuard Triage {__version__} is ready at {url}\nPress Ctrl+C to stop.', flush=True)
             if args.open_browser:
                 webbrowser.open(url)
@@ -231,6 +285,7 @@ def main():
         except KeyboardInterrupt:
             logging.info('Stopping local investigation server')
         finally:
+            collector.stop()
             server.server_close()
     finally:
         store.close()

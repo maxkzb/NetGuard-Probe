@@ -1,0 +1,2 @@
+# Optional reference SSH lab; the collecting dashboard uses only stdlib.
+paramiko==3.5.1
